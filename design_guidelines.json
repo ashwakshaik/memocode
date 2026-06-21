@@ -1,0 +1,86 @@
+{
+  "project_name": "MemoCoder AI",
+  "domain": "SaaS App / Dev Tool / AI Assistant",
+  "theme": "Dark",
+  "archetype": "Archetype 4 (Swiss & High-Contrast) with Retro-Futurism/Terminal influence",
+  "design_philosophy": "A command-center for code generation. Precise, highly legible, and structured. Dark surfaces with sharp yellow accents to indicate active states and AI actions. Functional aesthetics over decorative flair. The interface must feel like an advanced IDE pane.",
+  "colors": {
+    "background": "#0A0A0A",
+    "surface": "#171717",
+    "surface_hover": "#262626",
+    "border": "#262626",
+    "primary_accent": "#FACC15",
+    "primary_accent_hover": "#EAB308",
+    "text_primary": "#E5E5E5",
+    "text_secondary": "#A3A3A3",
+    "category_architecture": "#60A5FA",
+    "category_bug_fix": "#F87171",
+    "category_feature": "#34D399",
+    "category_documentation": "#A78BFA"
+  },
+  "typography": {
+    "headings": "IBM Plex Sans",
+    "body": "Manrope",
+    "code_and_tags": "JetBrains Mono",
+    "hierarchy": {
+      "h1": "text-4xl tracking-tight font-semibold text-neutral-100",
+      "h2": "text-2xl tracking-tight font-medium text-neutral-100",
+      "h3": "text-lg tracking-tight font-medium text-neutral-200",
+      "body": "text-base leading-relaxed text-neutral-300",
+      "small_labels": "text-xs tracking-[0.1em] uppercase text-neutral-500",
+      "code": "text-sm font-mono leading-relaxed"
+    }
+  },
+  "layout_and_spacing": {
+    "strategy": "The 'Control Room' Grid - dense, functional, screen-filling.",
+    "structure": {
+      "header": "h-14 border-b border-neutral-800 flex items-center px-6 justify-between bg-neutral-950/80 backdrop-blur-md sticky top-0 z-50",
+      "sidebar_left": "w-72 border-r border-neutral-800 bg-neutral-950 h-[calc(100vh-3.5rem)] overflow-y-auto hidden md:block shrink-0",
+      "main_chat_area": "flex-1 flex flex-col h-[calc(100vh-3.5rem)] bg-neutral-950 relative min-w-0",
+      "chat_history": "flex-1 overflow-y-auto p-6 space-y-6",
+      "chat_input_container": "p-4 border-t border-neutral-800 bg-neutral-950/90 backdrop-blur shrink-0",
+      "memory_detail_panel": "w-80 border-l border-neutral-800 bg-neutral-900 absolute right-0 top-0 h-full shadow-2xl z-40 transform transition-transform"
+    },
+    "spacing_scale": "Dense utility spacing. p-4 to p-6 for main containers. gap-2 to gap-4 for internal element lists."
+  },
+  "ui_components": {
+    "buttons": "Flat, sharp edges (rounded-md). Solid yellow for primary CTAs (bg-yellow-400 text-black hover:bg-yellow-500). Transparent with border for secondary (border-neutral-700 hover:border-neutral-500 hover:bg-neutral-800).",
+    "badges": "Used for memory categories. Thin 1px border, tinted background (10% opacity of category color), monospaced text. e.g., border-blue-400/30 bg-blue-400/10 text-blue-400.",
+    "chat_bubbles": "User: flat neutral-900 surface (rounded-lg), right aligned max-w-[80%]. AI: transparent surface, left aligned, full width with syntax-highlighted code blocks (bg-neutral-900 rounded-md p-4 mt-2).",
+    "inputs": "Shadcn UI Input/Textarea heavily customized. No thick rings. 1px border-neutral-800, focus:border-yellow-400 focus:ring-1 focus:ring-yellow-400/50. bg-neutral-900 text-neutral-100 placeholder:text-neutral-600.",
+    "memory_chips": "Clickable items in sidebar. bg-neutral-900/50 border border-transparent hover:border-neutral-700 hover:bg-neutral-800 transition-colors p-3 rounded-md cursor-pointer flex flex-col gap-2.",
+    "data_testid_rule": "ALL interactive elements MUST have descriptive data-testid attributes (e.g., 'login-submit-button', 'chat-message-input', 'memory-chip-architecture')."
+  },
+  "interactions": {
+    "hover_states": "Hovering interactive elements generally lightens the background by one step (neutral-900 to neutral-800) and increases border contrast.",
+    "animations": "Minimal and snappy. Use Framer Motion for sliding the memory detail panel in/out from the right edge. Use staggered fade-in for rendering the memory chips list.",
+    "ai_streaming": "Simulate text streaming with an inline blinking block cursor. When a new memory is saved by AI, flash a yellow glow on the 'Categories/Memories' sidebar badge.",
+    "why_feature": "Clicking 'Why?' on a code block opens the memory detail panel with linked citation chips."
+  },
+  "tech_stack_guidance": {
+    "icons": "Use @phosphor-icons/react (Duotone or Regular) for a high-tech developer aesthetic. DO NOT use lucide-react if phosphor is installed.",
+    "styling": "Tailwind CSS + shadcn/ui. Components must be generated/written in .js/.jsx (React without TypeScript).",
+    "syntax_highlighting": "Use react-syntax-highlighter with a dark theme (like Atom Dark, Vs2015, or custom to match background #171717)."
+  },
+  "assets": {
+    "login_background": {
+      "url": "https://images.unsplash.com/photo-1513346940221-6f673d962e97?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2ODh8MHwxfHNlYXJjaHwxfHxhYnN0cmFjdCUyMGRhcmslMjB5ZWxsb3clMjB0ZWNobm9sb2d5JTIwYmFja2dyb3VuZHxlbnwwfHx8fDE3ODIwMTkwODF8MA&ixlib=rb-4.1.0&q=85",
+      "description": "Abstract dark background with yellow digital lines. Perfect for the image side of a split login/register page layout."
+    },
+    "developer_avatar": {
+      "url": "https://images.pexels.com/photos/16018144/pexels-photo-16018144.jpeg",
+      "description": "Dark room coding silhouette. Can be used as a default avatar for the user or promotional banner."
+    }
+  },
+  "instructions_to_main_agent": [
+    "READ EVERYTHING in this JSON. It dictates the entire UI/UX.",
+    "Use only .js and .jsx extensions. Do not use TypeScript.",
+    "Set up Tailwind config extending colors: primary yellow (#FACC15), dark neutral backgrounds (#0A0A0A, #171717).",
+    "Install and use Phosphor Icons: `yarn add @phosphor-icons/react`.",
+    "Implement the Layout exactly: Top Header (sticky), Left Sidebar (Project Memory/Categories), Main Area (Chat Window).",
+    "Apply Shadcn UI but modify component styles strictly to match the Dark/Yellow Retro-Futurism theme. Flat edges, 1px borders, no soft shadows.",
+    "Ensure `data-testid` is added to EVERY button, form input, and clickable item.",
+    "Build the 'Why' feature as a slide-out panel (`memory_detail_panel`) overlaying the right side of the main chat area.",
+    "Categorization badges (architecture, bug_fix, feature, documentation) must follow the specific color coding mapped in the `colors` object."
+  ]
+}
