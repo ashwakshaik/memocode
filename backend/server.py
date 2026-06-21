@@ -156,6 +156,26 @@ def make_token(user_id: str) -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
 
 
+STREAM_TOKEN_TTL_SECONDS = 60
+
+
+def make_stream_token(user_id: str) -> str:
+    """Short-lived (60s) audience-scoped token for the SSE stream endpoint,
+    so the long-lived bearer JWT never lands in URLs or proxy access logs."""
+    payload = {
+        "sub": user_id,
+        "aud": "stream",
+        "iat": datetime.now(timezone.utc),
+        "exp": datetime.now(timezone.utc) + timedelta(seconds=STREAM_TOKEN_TTL_SECONDS),
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
+
+
+def decode_stream_token(token: str) -> str:
+    payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGO], audience="stream")
+    return payload["sub"]
+
+
 async def get_current_user(creds: HTTPAuthorizationCredentials = Depends(security)) -> dict:
     try:
         payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=[JWT_ALGO])
@@ -210,23 +230,37 @@ def _memory_text(doc: dict) -> str:
 
 
 async def retrieve_relevant_memories(user_id: str, query: str, limit: int = 8) -> List[dict]:
-    """Cosine-similarity retrieval over stored embeddings, with recency fallback."""
+    """Vector-similarity retrieval.
+
+    SCALE NOTE: When deploying on MongoDB Atlas, swap this in-memory cosine
+    scoring for a `$vectorSearch` aggregation over the `embedding` field, e.g.:
+
+        await db.memories.aggregate([
+            {"$vectorSearch": {
+                "index": "memory_emb_idx", "path": "embedding",
+                "queryVector": q_vec, "numCandidates": 200, "limit": limit,
+                "filter": {"user_id": user_id},
+            }},
+        ]).to_list(limit)
+
+    The current implementation uses the same `embedding` field layout so the
+    swap is a drop-in API change once Atlas is provisioned.
+    """
     docs = await db.memories.find({"user_id": user_id}, {"_id": 0}).to_list(500)
     if not docs:
         return []
     q_vec = np.asarray(_embed(query), dtype=np.float32)
-    scored: List[tuple] = []
-    for d in docs:
-        emb = d.get("embedding")
-        if not emb:
-            emb = _embed(_memory_text(d))  # on-the-fly for legacy rows
-        sim = float(np.dot(q_vec, np.asarray(emb, dtype=np.float32)))
-        scored.append((sim, d))
-    scored.sort(key=lambda x: (x[0], x[1]["created_at"]), reverse=True)
-    top = [d for s, d in scored if s > 0.05][:limit]
-    if not top:
-        top = [d for _, d in scored[:limit]]
-    return top
+    # Batched cosine — embeddings already L2-normalised so dot product == cosine.
+    embs = np.empty((len(docs), EMBED_DIM), dtype=np.float32)
+    for i, d in enumerate(docs):
+        e = d.get("embedding")
+        embs[i] = np.asarray(e if e else _embed(_memory_text(d)), dtype=np.float32)
+    sims = embs @ q_vec  # shape (N,)
+    order = np.argsort(-sims)
+    selected = [docs[int(i)] for i in order if float(sims[int(i)]) > 0.05][:limit]
+    if not selected:
+        selected = [docs[int(i)] for i in order[:limit]]
+    return selected
 
 
 # -------------------- Gemini calls --------------------
@@ -449,8 +483,7 @@ async def delete_session(sid: str, user=Depends(get_current_user)):
 
 
 # ---- shared chat prep helpers (used by /chat and /chat/stream) ----
-async def _prepare_chat(user_id: str, message: str, session_id: Optional[str]) -> dict:
-    """Resolve session, retrieve memories, extract new ones (in parallel with retrieval)."""
+async def _ensure_session(user_id: str, message: str, session_id: Optional[str]) -> str:
     if not session_id:
         sid = str(uuid.uuid4())
         title = (message.strip()[:48] + ("…" if len(message) > 48 else "")) or "New chat"
@@ -458,18 +491,17 @@ async def _prepare_chat(user_id: str, message: str, session_id: Optional[str]) -
             "id": sid, "user_id": user_id, "title": title, "pinned": False,
             "created_at": now_iso(), "updated_at": now_iso(),
         })
-    else:
-        sid = session_id
-        await db.chat_sessions.update_one(
-            {"id": sid, "user_id": user_id}, {"$set": {"updated_at": now_iso()}}
-        )
+        return sid
+    await db.chat_sessions.update_one(
+        {"id": session_id, "user_id": user_id}, {"$set": {"updated_at": now_iso()}}
+    )
+    return session_id
 
-    # Run retrieval + extraction concurrently
-    relevant_task = retrieve_relevant_memories(user_id, message, limit=8)
-    extract_task = extract_memories_from_message(message)
-    relevant, extracted = await asyncio.gather(relevant_task, extract_task)
 
-    saved_memories: List[dict] = []
+async def _persist_extracted_memories(user_id: str, message: str) -> List[dict]:
+    """Run extraction + dedupe + persist. Returns the list of NEW memory docs saved."""
+    extracted = await extract_memories_from_message(message)
+    saved: List[dict] = []
     for item in extracted:
         existing = await db.memories.find_one({
             "user_id": user_id, "category": item["category"],
@@ -484,8 +516,23 @@ async def _prepare_chat(user_id: str, message: str, session_id: Optional[str]) -
         }
         doc["embedding"] = _embed(_memory_text(doc))
         await db.memories.insert_one(doc)
-        saved_memories.append(doc)
+        doc.pop("_id", None)
+        saved.append(doc)
+    return saved
 
+
+async def _prepare_chat(user_id: str, message: str, session_id: Optional[str]) -> dict:
+    """Resolve session, retrieve memories, extract new ones (in parallel with retrieval).
+
+    Used by the non-streaming /chat endpoint. The streaming endpoint runs
+    extraction as a background task instead so the first token can arrive
+    ~3s sooner (extraction takes one full Gemini round-trip).
+    """
+    sid = await _ensure_session(user_id, message, session_id)
+    relevant, saved_memories = await asyncio.gather(
+        retrieve_relevant_memories(user_id, message, limit=8),
+        _persist_extracted_memories(user_id, message),
+    )
     if saved_memories:
         relevant = await retrieve_relevant_memories(user_id, message, limit=8)
 
@@ -544,30 +591,55 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+@api.post("/chat/stream-token")
+async def issue_stream_token(user=Depends(get_current_user)):
+    """Issue a short-lived (60s) audience-scoped token for the SSE stream.
+    Frontend calls this with the regular bearer JWT, then uses the returned
+    token in the `?token=` query param of /chat/stream — keeping the long-lived
+    JWT out of URLs and proxy access logs."""
+    return {"token": make_stream_token(user["id"]), "ttl": STREAM_TOKEN_TTL_SECONDS}
+
+
+def _mem_to_dict(m: dict, user_id: str) -> dict:
+    return {"id": m["id"], "category": m["category"], "key": m["key"],
+            "value": m["value"], "source": m["source"],
+            "created_at": m["created_at"], "user_id": user_id}
+
+
 @api.post("/chat/stream")
 async def chat_stream(body: ChatIn, token: str = Query(...)):
-    """SSE streaming chat. Auth via `?token=` query param (EventSource compatible)."""
+    """SSE streaming chat. Auth via short-lived `?token=` (audience='stream')."""
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGO])
-        user_id = payload["sub"]
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Invalid token")
+        user_id = decode_stream_token(token)
+    except jwt.PyJWTError as e:
+        raise HTTPException(status_code=401, detail=f"Invalid stream token: {e.__class__.__name__}")
     user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
 
     async def gen() -> AsyncGenerator[str, None]:
         try:
-            prep = await _prepare_chat(user_id, body.message, body.session_id)
-            sid = prep["sid"]
-            relevant = prep["relevant"]
-            saved_memories = prep["saved"]
-            history_docs = prep["history"]
+            # 1. Ensure session
+            sid = await _ensure_session(user_id, body.message, body.session_id)
 
+            # 2. Fire-and-forget memory extraction (Gemini call, ~2-5s).
+            #    Runs concurrently with retrieval + streaming; results emitted
+            #    via a later `memories_saved` event when the task resolves.
+            extract_task = asyncio.create_task(_persist_extracted_memories(user_id, body.message))
+
+            # 3. Retrieve relevant memories (cosine over hashed embeddings)
+            relevant = await retrieve_relevant_memories(user_id, body.message, limit=8)
+
+            # 4. Pull short history
+            history_docs = await db.chat_messages.find(
+                {"user_id": user_id, "session_id": sid}, {"_id": 0}
+            ).sort("created_at", 1).to_list(20)
+
+            # 5. Persist the user message
             user_msg = {
                 "id": str(uuid.uuid4()), "user_id": user_id, "session_id": sid,
                 "role": "user", "content": body.message, "used_memory_ids": [],
-                "saved_memory_ids": [m["id"] for m in saved_memories], "created_at": now_iso(),
+                "saved_memory_ids": [], "created_at": now_iso(),
             }
             await db.chat_messages.insert_one(user_msg)
             user_msg.pop("_id", None)
@@ -575,12 +647,11 @@ async def chat_stream(body: ChatIn, token: str = Query(...)):
             yield _sse("start", {
                 "session_id": sid,
                 "user_message": user_msg,
-                "used_memories": [{"id": m["id"], "category": m["category"], "key": m["key"], "value": m["value"], "source": m["source"], "created_at": m["created_at"], "user_id": user_id} for m in relevant],
-                "saved_memories": [{"id": m["id"], "category": m["category"], "key": m["key"], "value": m["value"], "source": m["source"], "created_at": m["created_at"], "user_id": user_id} for m in saved_memories],
+                "used_memories": [_mem_to_dict(m, user_id) for m in relevant],
             })
 
+            # 6. Stream Gemini tokens
             chat = _make_chat(sid, _build_system_prompt(relevant))
-            # Replay short history for continuity
             for h in history_docs[-6:]:
                 if h["role"] == "user":
                     try:
@@ -601,6 +672,24 @@ async def chat_stream(body: ChatIn, token: str = Query(...)):
                 yield _sse("error", {"detail": str(e)})
                 return
 
+            # 7. Wait for the extraction task and emit saved memories (if any)
+            try:
+                saved_memories = await extract_task
+            except Exception:
+                logger.exception("extraction task failed")
+                saved_memories = []
+            if saved_memories:
+                # Backfill the user message with saved_memory_ids
+                ids = [m["id"] for m in saved_memories]
+                await db.chat_messages.update_one(
+                    {"id": user_msg["id"]}, {"$set": {"saved_memory_ids": ids}}
+                )
+                yield _sse("memories_saved", {
+                    "user_message_id": user_msg["id"],
+                    "saved_memories": [_mem_to_dict(m, user_id) for m in saved_memories],
+                })
+
+            # 8. Persist the assistant message
             asst_msg = {
                 "id": str(uuid.uuid4()), "user_id": user_id, "session_id": sid,
                 "role": "assistant", "content": full_text,

@@ -192,14 +192,47 @@ class TestChatSessions:
 
 # ---- SSE Streaming chat ----
 class TestChatStream:
-    def test_stream_emits_start_token_done(self, session, demo_token, auth_headers):
+    def test_stream_token_issued_with_ttl(self, session, auth_headers):
+        """POST /chat/stream-token requires bearer JWT and returns {token, ttl:60}."""
+        r = session.post(f"{API}/chat/stream-token", headers=auth_headers, timeout=10)
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert "token" in data and isinstance(data["token"], str) and len(data["token"]) > 20
+        assert data.get("ttl") == 60
+
+    def test_stream_token_requires_bearer(self, session):
+        r = session.post(f"{API}/chat/stream-token", timeout=10)
+        assert r.status_code in (401, 403)
+
+    def test_long_jwt_rejected_by_stream(self, demo_token):
+        """Long-lived bearer JWT must be REJECTED by /chat/stream (audience scoping)."""
         url = f"{API}/chat/stream?token={demo_token}"
-        payload = {"message": "Say hello briefly in one short sentence."}
-        events = []
-        full_text_chunks = []
+        r = requests.post(url, json={"message": "hi"}, timeout=15,
+                          headers={"Content-Type": "application/json"})
+        assert r.status_code == 401, f"long JWT must be rejected, got {r.status_code} {r.text[:200]}"
+
+    def test_stream_invalid_token(self):
+        url = f"{API}/chat/stream?token=invalid.jwt.token"
+        r = requests.post(url, json={"message": "hi"}, timeout=10)
+        assert r.status_code == 401
+
+    def test_stream_flow_with_short_token(self, session, demo_token, auth_headers):
+        """Full SSE flow: start → token+ → (memories_saved?) → done. Order matters."""
+        # 1. Mint short-lived stream token
+        tk_resp = session.post(f"{API}/chat/stream-token", headers=auth_headers, timeout=10)
+        assert tk_resp.status_code == 200
+        stream_token = tk_resp.json()["token"]
+
+        url = f"{API}/chat/stream?token={stream_token}"
+        # Use an extractable message so we exercise memories_saved + saved_memory_ids backfill
+        payload = {"message": "TEST_FEATURE Please add a CSV export button to the dashboard."}
+        events_in_order = []
         assistant_message = None
         start_data = None
-        with requests.post(url, json=payload, stream=True, timeout=120, headers={"Content-Type": "application/json"}) as r:
+        memories_saved_data = None
+        token_count = 0
+        with requests.post(url, json=payload, stream=True, timeout=180,
+                           headers={"Content-Type": "application/json"}) as r:
             assert r.status_code == 200, r.text
             assert "text/event-stream" in r.headers.get("Content-Type", "")
             current_event = None
@@ -214,41 +247,53 @@ class TestChatStream:
                         data = json.loads(data_str)
                     except Exception:
                         continue
-                    events.append(current_event)
+                    events_in_order.append(current_event)
                     if current_event == "start":
                         start_data = data
                     elif current_event == "token":
-                        full_text_chunks.append(data.get("delta", ""))
+                        token_count += 1
+                    elif current_event == "memories_saved":
+                        memories_saved_data = data
                     elif current_event == "done":
                         assistant_message = data.get("assistant_message")
                         break
                     elif current_event == "error":
                         pytest.fail(f"stream emitted error: {data}")
 
-        assert "start" in events, f"missing start event; got {events[:5]}"
-        assert "token" in events, f"no token events received; got {events}"
-        assert "done" in events, f"missing done event; got {events[-5:]}"
+        assert "start" in events_in_order, f"missing start; got {events_in_order[:5]}"
+        assert token_count > 0, "no token events received"
+        assert "done" in events_in_order, f"missing done; got {events_in_order[-5:]}"
+        # Ordering: start must come first; done must be last
+        assert events_in_order.index("start") == 0
+        assert events_in_order[-1] == "done"
+        # memories_saved (if present) must come AFTER all tokens and BEFORE done
+        if "memories_saved" in events_in_order:
+            ms_idx = events_in_order.index("memories_saved")
+            last_token_idx = max(i for i, e in enumerate(events_in_order) if e == "token")
+            assert ms_idx > last_token_idx, "memories_saved should arrive after token stream"
+            assert ms_idx < events_in_order.index("done")
+
         assert start_data and "session_id" in start_data and "user_message" in start_data
-        assert "used_memories" in start_data and "saved_memories" in start_data
+        assert "used_memories" in start_data
         assert assistant_message and assistant_message.get("role") == "assistant"
         assert len(assistant_message.get("content", "")) > 0
 
-        # Verify final assistant_message persisted in DB
         sid = start_data["session_id"]
+        # Verify persistence + saved_memory_ids backfill on the user message
         msgs_resp = session.get(f"{API}/chat/sessions/{sid}/messages", headers=auth_headers, timeout=10)
         assert msgs_resp.status_code == 200
         msgs = msgs_resp.json()
-        assistant_msgs = [m for m in msgs if m["role"] == "assistant"]
-        assert any(m["content"] == assistant_message["content"] for m in assistant_msgs), \
-            "streamed assistant content not found persisted in DB"
+        assert any(m["role"] == "assistant" and m["content"] == assistant_message["content"] for m in msgs)
+        if memories_saved_data:
+            saved_ids = [m["id"] for m in memories_saved_data.get("saved_memories", [])]
+            user_msg_id = memories_saved_data["user_message_id"]
+            persisted_user = next((m for m in msgs if m["id"] == user_msg_id), None)
+            assert persisted_user, "user message id from memories_saved not found in DB"
+            assert set(saved_ids).issubset(set(persisted_user.get("saved_memory_ids", []))), \
+                f"saved_memory_ids not backfilled: expected {saved_ids}, got {persisted_user.get('saved_memory_ids')}"
 
-        # cleanup session
+        # cleanup
         session.delete(f"{API}/chat/sessions/{sid}", headers=auth_headers, timeout=10)
-
-    def test_stream_invalid_token(self):
-        url = f"{API}/chat/stream?token=invalid.jwt.token"
-        r = requests.post(url, json={"message": "hi"}, timeout=10)
-        assert r.status_code == 401
 
 
 # ---- Cleanup TEST_ memories ----
