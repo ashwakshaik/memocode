@@ -1,23 +1,27 @@
-"""MemoCoder AI - Persistent Memory Software Engineer Backend."""
+"""Memocode - Persistent AI Software Engineer Backend."""
 import os
 import re
 import json
 import uuid
+import hashlib
 import logging
+import asyncio
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional, Literal
+from typing import List, Optional, Literal, AsyncGenerator
 
 import jwt
 import bcrypt
+import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Query, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.responses import StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -121,8 +125,14 @@ class ChatOut(BaseModel):
 class SessionInfo(BaseModel):
     id: str
     title: str
+    pinned: bool = False
     created_at: str
     updated_at: str
+
+
+class SessionPatch(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=120)
+    pinned: Optional[bool] = None
 
 
 # -------------------- Auth helpers --------------------
@@ -162,27 +172,58 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-# -------------------- Memory retrieval (keyword scoring) --------------------
-def _tokenize(text: str) -> set:
-    return {t for t in re.findall(r"[a-zA-Z0-9_]{3,}", text.lower())}
+# -------------------- Memory retrieval (hashed char-ngram embeddings) --------------------
+EMBED_DIM = 2048
+_NGRAM_RE = re.compile(r"\s+")
+
+
+def _embed(text: str) -> List[float]:
+    """Tiny self-contained 'embedding': hashed char 3-5 grams + word unigrams,
+    L2-normalised. Deterministic, no external deps, good enough for short
+    project-memory snippets. Returns a list of floats (BSON-safe).
+    """
+    if not text:
+        return [0.0] * EMBED_DIM
+    s = " " + _NGRAM_RE.sub(" ", text.lower().strip()) + " "
+    vec = np.zeros(EMBED_DIM, dtype=np.float32)
+    # char n-grams
+    for n in (3, 4, 5):
+        for i in range(len(s) - n + 1):
+            tok = s[i:i + n]
+            h = int.from_bytes(hashlib.md5(tok.encode()).digest()[:4], "big")
+            sign = 1.0 if (h & 1) else -1.0
+            vec[h % EMBED_DIM] += sign
+    # word tokens (boosted)
+    for w in re.findall(r"[a-z0-9]+", s):
+        if len(w) >= 2:
+            h = int.from_bytes(hashlib.md5(("w:" + w).encode()).digest()[:4], "big")
+            sign = 1.0 if (h & 1) else -1.0
+            vec[h % EMBED_DIM] += sign * 2.0
+    norm = float(np.linalg.norm(vec))
+    if norm > 0:
+        vec /= norm
+    return vec.tolist()
+
+
+def _memory_text(doc: dict) -> str:
+    return f"{doc.get('category','')} {doc.get('key','')} {doc.get('value','')}"
 
 
 async def retrieve_relevant_memories(user_id: str, query: str, limit: int = 8) -> List[dict]:
-    """Score all user memories by keyword overlap + recency, return top N."""
+    """Cosine-similarity retrieval over stored embeddings, with recency fallback."""
     docs = await db.memories.find({"user_id": user_id}, {"_id": 0}).to_list(500)
     if not docs:
         return []
-    q_tokens = _tokenize(query)
-
-    def score(doc):
-        mem_tokens = _tokenize(f"{doc['key']} {doc['value']} {doc['category']}")
-        overlap = len(q_tokens & mem_tokens)
-        return overlap
-
-    scored = [(score(d), d) for d in docs]
+    q_vec = np.asarray(_embed(query), dtype=np.float32)
+    scored: List[tuple] = []
+    for d in docs:
+        emb = d.get("embedding")
+        if not emb:
+            emb = _embed(_memory_text(d))  # on-the-fly for legacy rows
+        sim = float(np.dot(q_vec, np.asarray(emb, dtype=np.float32)))
+        scored.append((sim, d))
     scored.sort(key=lambda x: (x[0], x[1]["created_at"]), reverse=True)
-    # Always include up to `limit` memories; if no overlap, fall back to most-recent
-    top = [d for s, d in scored if s > 0][:limit]
+    top = [d for s, d in scored if s > 0.05][:limit]
     if not top:
         top = [d for _, d in scored[:limit]]
     return top
@@ -324,6 +365,7 @@ async def create_memory(body: MemoryCreate, user=Depends(get_current_user)):
         "source": "user",
         "created_at": now_iso(),
     }
+    doc["embedding"] = _embed(_memory_text(doc))
     await db.memories.insert_one(doc)
     return Memory(**doc)
 
@@ -335,6 +377,8 @@ async def update_memory(mem_id: str, body: MemoryUpdate, user=Depends(get_curren
         raise HTTPException(status_code=404, detail="Memory not found")
     upd = {k: v for k, v in body.model_dump(exclude_none=True).items()}
     if upd:
+        merged = {**doc, **upd}
+        upd["embedding"] = _embed(_memory_text(merged))
         await db.memories.update_one({"id": mem_id}, {"$set": upd})
         doc.update(upd)
     return Memory(**doc)
@@ -359,8 +403,36 @@ async def search_memories(q: str, user=Depends(get_current_user), limit: int = 1
 # -------------------- Routes: chat --------------------
 @api.get("/chat/sessions", response_model=List[SessionInfo])
 async def list_sessions(user=Depends(get_current_user)):
-    docs = await db.chat_sessions.find({"user_id": user["id"]}, {"_id": 0}).sort("updated_at", -1).to_list(100)
-    return [SessionInfo(**{k: d[k] for k in ("id", "title", "created_at", "updated_at")}) for d in docs]
+    docs = await db.chat_sessions.find({"user_id": user["id"]}, {"_id": 0}).to_list(200)
+    # sort: pinned first, then updated_at desc
+    docs.sort(key=lambda d: (1 if d.get("pinned") else 0, d.get("updated_at", "")), reverse=True)
+    out = []
+    for d in docs:
+        out.append(SessionInfo(
+            id=d["id"], title=d["title"], pinned=bool(d.get("pinned", False)),
+            created_at=d["created_at"], updated_at=d["updated_at"],
+        ))
+    return out
+
+
+@api.patch("/chat/sessions/{sid}", response_model=SessionInfo)
+async def patch_session(sid: str, body: SessionPatch, user=Depends(get_current_user)):
+    doc = await db.chat_sessions.find_one({"id": sid, "user_id": user["id"]}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Session not found")
+    upd = {}
+    if body.title is not None:
+        upd["title"] = body.title.strip()[:120] or doc["title"]
+    if body.pinned is not None:
+        upd["pinned"] = bool(body.pinned)
+    if upd:
+        upd["updated_at"] = now_iso()
+        await db.chat_sessions.update_one({"id": sid}, {"$set": upd})
+        doc.update(upd)
+    return SessionInfo(
+        id=doc["id"], title=doc["title"], pinned=bool(doc.get("pinned", False)),
+        created_at=doc["created_at"], updated_at=doc["updated_at"],
+    )
 
 
 @api.get("/chat/sessions/{sid}/messages", response_model=List[ChatMessage])
@@ -376,61 +448,76 @@ async def delete_session(sid: str, user=Depends(get_current_user)):
     return
 
 
-@api.post("/chat", response_model=ChatOut)
-async def chat_endpoint(body: ChatIn, user=Depends(get_current_user)):
-    user_id = user["id"]
-    # Resolve / create session
-    sid = body.session_id
-    if not sid:
+# ---- shared chat prep helpers (used by /chat and /chat/stream) ----
+async def _prepare_chat(user_id: str, message: str, session_id: Optional[str]) -> dict:
+    """Resolve session, retrieve memories, extract new ones (in parallel with retrieval)."""
+    if not session_id:
         sid = str(uuid.uuid4())
-        title = (body.message.strip()[:48] + ("…" if len(body.message) > 48 else "")) or "New chat"
+        title = (message.strip()[:48] + ("…" if len(message) > 48 else "")) or "New chat"
         await db.chat_sessions.insert_one({
-            "id": sid, "user_id": user_id, "title": title,
+            "id": sid, "user_id": user_id, "title": title, "pinned": False,
             "created_at": now_iso(), "updated_at": now_iso(),
         })
     else:
+        sid = session_id
         await db.chat_sessions.update_one(
             {"id": sid, "user_id": user_id}, {"$set": {"updated_at": now_iso()}}
         )
 
-    # 1. retrieve relevant memories
-    relevant = await retrieve_relevant_memories(user_id, body.message, limit=8)
+    # Run retrieval + extraction concurrently
+    relevant_task = retrieve_relevant_memories(user_id, message, limit=8)
+    extract_task = extract_memories_from_message(message)
+    relevant, extracted = await asyncio.gather(relevant_task, extract_task)
 
-    # 2. pull short history
+    saved_memories: List[dict] = []
+    for item in extracted:
+        existing = await db.memories.find_one({
+            "user_id": user_id, "category": item["category"],
+            "key": {"$regex": f"^{re.escape(item['key'])}$", "$options": "i"},
+        })
+        if existing:
+            continue
+        doc = {
+            "id": str(uuid.uuid4()), "user_id": user_id,
+            "category": item["category"], "key": item["key"], "value": item["value"],
+            "source": "ai_extracted", "created_at": now_iso(),
+        }
+        doc["embedding"] = _embed(_memory_text(doc))
+        await db.memories.insert_one(doc)
+        saved_memories.append(doc)
+
+    if saved_memories:
+        relevant = await retrieve_relevant_memories(user_id, message, limit=8)
+
     history_docs = await db.chat_messages.find(
         {"user_id": user_id, "session_id": sid}, {"_id": 0}
     ).sort("created_at", 1).to_list(20)
 
-    # 3. extract & save new memories from user message (in parallel-ish, but we await)
-    extracted = await extract_memories_from_message(body.message)
-    saved_memories: List[dict] = []
-    for item in extracted:
-        # de-dupe by (category, key) per user
-        existing = await db.memories.find_one(
-            {"user_id": user_id, "category": item["category"], "key": {"$regex": f"^{re.escape(item['key'])}$", "$options": "i"}}
-        )
-        if existing:
-            continue
-        doc = {
-            "id": str(uuid.uuid4()),
-            "user_id": user_id,
-            "category": item["category"],
-            "key": item["key"],
-            "value": item["value"],
-            "source": "ai_extracted",
-            "created_at": now_iso(),
-        }
-        await db.memories.insert_one(doc)
-        saved_memories.append(doc)
+    return {"sid": sid, "relevant": relevant, "saved": saved_memories, "history": history_docs}
 
-    # Re-retrieve to include just-saved items
-    if saved_memories:
-        relevant = await retrieve_relevant_memories(user_id, body.message, limit=8)
 
-    # 4. generate answer
+def _build_system_prompt(memories: List[dict]) -> str:
+    if memories:
+        mem_block = "\n".join(f"- [{m['category']}] {m['key']}: {m['value']}" for m in memories)
+    else:
+        mem_block = "(no prior project memory)"
+    return (
+        "You are Memocode, a persistent AI software engineer assistant. "
+        "You always answer in the context of the user's stored PROJECT MEMORY below. "
+        "When the user asks 'why' a decision was made, cite the specific memory items. "
+        "When generating code, conform to the project's stored architecture choices. "
+        "Use markdown. Use fenced code blocks with language tags.\n\n"
+        f"=== PROJECT MEMORY ===\n{mem_block}\n=== END MEMORY ==="
+    )
+
+
+@api.post("/chat", response_model=ChatOut)
+async def chat_endpoint(body: ChatIn, user=Depends(get_current_user)):
+    user_id = user["id"]
+    prep = await _prepare_chat(user_id, body.message, body.session_id)
+    sid, relevant, saved_memories, history_docs = prep["sid"], prep["relevant"], prep["saved"], prep["history"]
     answer_text = await generate_answer(sid, body.message, relevant, history_docs)
 
-    # 5. persist messages
     user_msg = {
         "id": str(uuid.uuid4()), "user_id": user_id, "session_id": sid,
         "role": "user", "content": body.message, "used_memory_ids": [],
@@ -450,6 +537,87 @@ async def chat_endpoint(body: ChatIn, user=Depends(get_current_user)):
         assistant_message=ChatMessage(**asst_msg),
         used_memories=[Memory(**m) for m in relevant],
         saved_memories=[Memory(**m) for m in saved_memories],
+    )
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@api.post("/chat/stream")
+async def chat_stream(body: ChatIn, token: str = Query(...)):
+    """SSE streaming chat. Auth via `?token=` query param (EventSource compatible)."""
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGO])
+        user_id = payload["sub"]
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+
+    async def gen() -> AsyncGenerator[str, None]:
+        try:
+            prep = await _prepare_chat(user_id, body.message, body.session_id)
+            sid = prep["sid"]
+            relevant = prep["relevant"]
+            saved_memories = prep["saved"]
+            history_docs = prep["history"]
+
+            user_msg = {
+                "id": str(uuid.uuid4()), "user_id": user_id, "session_id": sid,
+                "role": "user", "content": body.message, "used_memory_ids": [],
+                "saved_memory_ids": [m["id"] for m in saved_memories], "created_at": now_iso(),
+            }
+            await db.chat_messages.insert_one(user_msg)
+            user_msg.pop("_id", None)
+
+            yield _sse("start", {
+                "session_id": sid,
+                "user_message": user_msg,
+                "used_memories": [{"id": m["id"], "category": m["category"], "key": m["key"], "value": m["value"], "source": m["source"], "created_at": m["created_at"], "user_id": user_id} for m in relevant],
+                "saved_memories": [{"id": m["id"], "category": m["category"], "key": m["key"], "value": m["value"], "source": m["source"], "created_at": m["created_at"], "user_id": user_id} for m in saved_memories],
+            })
+
+            chat = _make_chat(sid, _build_system_prompt(relevant))
+            # Replay short history for continuity
+            for h in history_docs[-6:]:
+                if h["role"] == "user":
+                    try:
+                        await chat.send_message(UserMessage(text=h["content"]))
+                    except Exception:
+                        break
+
+            full_text = ""
+            try:
+                async for ev in chat.stream_message(UserMessage(text=body.message)):
+                    if isinstance(ev, TextDelta):
+                        full_text += ev.content
+                        yield _sse("token", {"delta": ev.content})
+                    elif isinstance(ev, StreamDone):
+                        break
+            except Exception as e:
+                logger.exception("stream failed")
+                yield _sse("error", {"detail": str(e)})
+                return
+
+            asst_msg = {
+                "id": str(uuid.uuid4()), "user_id": user_id, "session_id": sid,
+                "role": "assistant", "content": full_text,
+                "used_memory_ids": [m["id"] for m in relevant], "saved_memory_ids": [],
+                "created_at": now_iso(),
+            }
+            await db.chat_messages.insert_one(asst_msg)
+            asst_msg.pop("_id", None)
+            yield _sse("done", {"assistant_message": asst_msg})
+        except Exception as e:
+            logger.exception("stream outer failed")
+            yield _sse("error", {"detail": str(e)})
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
     )
 
 
@@ -483,6 +651,15 @@ async def on_startup():
             "created_at": now_iso(),
         })
         logger.info("Seeded demo user demo@memocode.ai / Demo@1234")
+    # Backfill embeddings for legacy memories
+    cursor = db.memories.find({"embedding": {"$exists": False}}, {"_id": 0})
+    backfilled = 0
+    async for d in cursor:
+        emb = _embed(_memory_text(d))
+        await db.memories.update_one({"id": d["id"]}, {"$set": {"embedding": emb}})
+        backfilled += 1
+    if backfilled:
+        logger.info(f"Backfilled embeddings for {backfilled} memories")
 
 
 @app.on_event("shutdown")
