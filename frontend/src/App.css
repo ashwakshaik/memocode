@@ -1,34 +1,72 @@
-.App-logo {
-    height: 40vmin;
-    pointer-events: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    .App-logo {
-        animation: App-logo-spin infinite 20s linear;
-    }
-}
-
-.App-header {
-    background-color: #0f0f10;
+.App {
     min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    font-size: calc(10px + 2vmin);
-    color: white;
+    background-color: #0a0a0a;
+    color: #e5e5e5;
 }
 
-.App-link {
-    color: #61dafb;
-}
-
-@keyframes App-logo-spin {
+@keyframes slideIn {
     from {
-        transform: rotate(0deg);
+        transform: translateX(100%);
+        opacity: 0;
     }
     to {
-        transform: rotate(360deg);
+        transform: translateX(0);
+        opacity: 1;
     }
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+::-webkit-scrollbar-track {
+    background: #0a0a0a;
+}
+::-webkit-scrollbar-thumb {
+    background: #262626;
+    border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #404040;
+}
+
+::selection {
+    background: #facc15;
+    color: #000;
+}
+
+.prose-invert pre {
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+.prose-invert p {
+    margin: 0.5em 0;
+}
+.prose-invert ul,
+.prose-invert ol {
+    margin: 0.5em 0;
+    padding-left: 1.25em;
+}
+.prose-invert h1,
+.prose-invert h2,
+.prose-invert h3 {
+    color: #e5e5e5;
+    font-weight: 600;
+    margin-top: 1em;
+    margin-bottom: 0.5em;
+}
+.prose-invert a {
+    color: #facc15;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.prose-invert strong {
+    color: #e5e5e5;
+}
+.prose-invert blockquote {
+    border-left: 2px solid #facc15;
+    padding-left: 0.75em;
+    color: #a3a3a3;
+    margin: 0.75em 0;
 }
