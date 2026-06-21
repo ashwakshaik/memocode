@@ -37,7 +37,7 @@ db = client[DB_NAME]
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("memocoder")
 
-app = FastAPI(title="MemoCoder AI")
+app = FastAPI(title="Memocode")
 api = APIRouter(prefix="/api")
 security = HTTPBearer()
 
@@ -250,7 +250,7 @@ async def generate_answer(session_id: str, user_text: str, memories: List[dict],
         mem_block = "(no prior project memory)"
 
     system_message = (
-        "You are MemoCoder AI, a persistent software engineer assistant. "
+        "You are Memocode, a persistent software engineer assistant. "
         "You always answer in the context of the user's stored PROJECT MEMORY below. "
         "When the user asks 'why' a decision was made, cite the specific memory items. "
         "When generating code, conform to the project's stored architecture choices. "
@@ -455,7 +455,7 @@ async def chat_endpoint(body: ChatIn, user=Depends(get_current_user)):
 
 @api.get("/")
 async def root():
-    return {"app": "MemoCoder AI", "model": GEMINI_MODEL, "ok": True}
+    return {"app": "Memocode", "model": GEMINI_MODEL, "ok": True}
 
 
 app.include_router(api)

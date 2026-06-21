@@ -21,7 +21,7 @@ function Protected({ children }) {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-neutral-950 text-neutral-500 font-mono text-sm">
-        booting memocoder…
+        booting memocode…
       </div>
     );
   }

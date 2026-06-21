@@ -42,7 +42,7 @@ export default function Login() {
             <div className="w-10 h-10 rounded-md bg-yellow-400 flex items-center justify-center">
               <Terminal weight="bold" className="text-black" size={22} />
             </div>
-            <span className="font-mono text-sm tracking-[0.2em] text-neutral-300">MEMOCODER.AI</span>
+            <span className="font-mono text-sm tracking-[0.2em] text-neutral-300">MEMOCODE</span>
           </div>
           <div className="space-y-6 max-w-md">
             <p className="text-xs font-mono tracking-[0.2em] uppercase text-yellow-400">/ persistent.engineer</p>
@@ -50,7 +50,7 @@ export default function Login() {
               An AI engineer that <span className="text-yellow-400">remembers</span> every decision you make.
             </h1>
             <p className="text-neutral-400 text-base leading-relaxed">
-              MemoCoder retrieves prior architecture choices, bug fixes & feature notes before answering — so context never resets.
+              Memocode retrieves prior architecture choices, bug fixes & feature notes before answering — so context never resets.
             </p>
             <div className="flex items-center gap-2 text-xs font-mono text-neutral-500">
               <Lightning weight="fill" className="text-yellow-400" />
@@ -67,7 +67,7 @@ export default function Login() {
             <div className="w-9 h-9 rounded-md bg-yellow-400 flex items-center justify-center">
               <Terminal weight="bold" className="text-black" size={20} />
             </div>
-            <span className="font-mono text-sm tracking-[0.2em]">MEMOCODER.AI</span>
+            <span className="font-mono text-sm tracking-[0.2em]">MEMOCODE</span>
           </div>
           <p className="text-xs font-mono tracking-[0.2em] uppercase text-neutral-500 mb-3">// sign in</p>
           <h2 className="text-3xl font-semibold tracking-tight mb-8">Resume your session.</h2>

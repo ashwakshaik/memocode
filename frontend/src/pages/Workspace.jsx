@@ -173,7 +173,7 @@ function Sidebar({ memories, justSavedIds, onCreate, onSelect, onDelete, activeC
       <div className="flex-1 p-3 space-y-2 overflow-y-auto" data-testid="memory-list">
         {visible.length === 0 && (
           <div className="text-xs text-neutral-600 font-mono text-center pt-8">
-            No memories yet.<br />Start chatting — MemoCoder auto-saves decisions.
+            No memories yet.<br />Start chatting — Memocode auto-saves decisions.
           </div>
         )}
         {visible.map((m) => (
@@ -247,7 +247,7 @@ function MessageBubble({ msg, allMemories, onWhy }) {
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1">
-          <span className="text-xs font-semibold text-neutral-200">MemoCoder</span>
+          <span className="text-xs font-semibold text-neutral-200">Memocode</span>
           {used.length > 0 && (
             <button
               data-testid={`why-button-${msg.id}`}
@@ -285,7 +285,7 @@ function MemoryDetailPanel({ open, memories, onClose }) {
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         <p className="text-xs text-neutral-500 font-mono leading-relaxed">
-          MemoCoder retrieved these {memories.length} memories from your project before answering:
+          Memocode retrieved these {memories.length} memories from your project before answering:
         </p>
         {memories.map((m) => {
           const meta = catMeta(m.category);
@@ -389,7 +389,7 @@ export default function Workspace() {
             <Terminal weight="bold" className="text-black" size={18} />
           </div>
           <div className="flex flex-col leading-tight">
-            <span className="text-sm font-semibold tracking-tight">MemoCoder AI</span>
+            <span className="text-sm font-semibold tracking-tight">Memocode</span>
             <span className="text-[10px] font-mono tracking-[0.15em] uppercase text-neutral-500">persistent software engineer</span>
           </div>
         </div>
@@ -435,7 +435,7 @@ export default function Workspace() {
                     What are we building today, <span className="text-yellow-400">{user?.name?.split(" ")[0] || "engineer"}</span>?
                   </h1>
                   <p className="text-neutral-400 mt-3 text-base leading-relaxed">
-                    MemoCoder will retrieve relevant decisions from your stored memory before answering, and auto-save new architecture choices, bug fixes, and feature requests as you chat.
+                    Memocode will retrieve relevant decisions from your stored memory before answering, and auto-save new architecture choices, bug fixes, and feature requests as you chat.
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

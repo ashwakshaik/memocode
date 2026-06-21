@@ -33,7 +33,7 @@ export default function Register() {
           <div className="w-9 h-9 rounded-md bg-yellow-400 flex items-center justify-center">
             <Terminal weight="bold" className="text-black" size={20} />
           </div>
-          <span className="font-mono text-sm tracking-[0.2em]">MEMOCODER.AI</span>
+          <span className="font-mono text-sm tracking-[0.2em]">MEMOCODE</span>
         </div>
         <p className="text-xs font-mono tracking-[0.2em] uppercase text-neutral-500 mb-3">// new operator</p>
         <h2 className="text-3xl font-semibold tracking-tight mb-8">Spin up your memory.</h2>
