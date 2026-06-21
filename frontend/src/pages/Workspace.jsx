@@ -253,7 +253,7 @@ function MessageBubble({ msg, allMemories, onWhy }) {
           )}
         </div>
         <div className="prose prose-invert prose-sm max-w-none text-neutral-300 leading-relaxed">
-          <ReactMarkdown components={{ code: CodeBlock }}>{msg.content}</ReactMarkdown>
+          <ReactMarkdown components={{ code: CodeBlock, p: ({ children }) => <div className="my-2">{children}</div> }}>{msg.content}</ReactMarkdown>
         </div>
       </div>
     </div>
