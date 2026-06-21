@@ -12,6 +12,12 @@ import ReactMarkdown from "react-markdown";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 
+const SYNTAX_CUSTOM_STYLE = { margin: 0, padding: "1rem", background: "#0a0a0a", fontSize: 13 };
+const MD_COMPONENTS = {
+  code: (props) => <CodeBlock {...props} />,
+  p: ({ children }) => <div className="my-2">{children}</div>,
+};
+
 function MemoryChip({ mem, onClick, justSaved }) {
   const meta = catMeta(mem.category);
   return (
@@ -202,7 +208,7 @@ const CodeBlock = ({ inline, className, children }) => {
         style={vscDarkPlus}
         language={match ? match[1] : "text"}
         PreTag="div"
-        customStyle={{ margin: 0, padding: "1rem", background: "#0a0a0a", fontSize: 13 }}
+        customStyle={SYNTAX_CUSTOM_STYLE}
       >
         {String(children).replace(/\n$/, "")}
       </SyntaxHighlighter>
@@ -253,7 +259,7 @@ function MessageBubble({ msg, allMemories, onWhy }) {
           )}
         </div>
         <div className="prose prose-invert prose-sm max-w-none text-neutral-300 leading-relaxed">
-          <ReactMarkdown components={{ code: CodeBlock, p: ({ children }) => <div className="my-2">{children}</div> }}>{msg.content}</ReactMarkdown>
+          <ReactMarkdown components={MD_COMPONENTS}>{msg.content}</ReactMarkdown>
         </div>
       </div>
     </div>

@@ -6,6 +6,16 @@ import Register from "./pages/Register";
 import Workspace from "./pages/Workspace";
 import "./App.css";
 
+const TOAST_OPTIONS = {
+  style: {
+    background: "#171717",
+    border: "1px solid #262626",
+    color: "#e5e5e5",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontSize: 13,
+  },
+};
+
 function Protected({ children }) {
   const { user, loading } = useAuth();
   if (loading) {
@@ -23,19 +33,7 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Toaster
-          theme="dark"
-          position="bottom-right"
-          toastOptions={{
-            style: {
-              background: "#171717",
-              border: "1px solid #262626",
-              color: "#e5e5e5",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              fontSize: 13,
-            },
-          }}
-        />
+        <Toaster theme="dark" position="bottom-right" toastOptions={TOAST_OPTIONS} />
         <Routes>
           <Route path="/" element={<Navigate to="/app" replace />} />
           <Route path="/login" element={<Login />} />
