@@ -101,7 +101,10 @@ function AddMemoryForm({ onCreate, onClose }) {
   );
 }
 
-function Sidebar({ memories, justSavedIds, onCreate, onSelect, onDelete, activeCategory, setActiveCategory }) {
+function Sidebar({
+  memories, justSavedIds, onCreate, onSelect, onDelete, activeCategory, setActiveCategory,
+  sessions, currentSessionId, onSelectSession, onDeleteSession, onNewChat,
+}) {
   const [adding, setAdding] = useState(false);
 
   const grouped = useMemo(() => {
@@ -189,6 +192,52 @@ function Sidebar({ memories, justSavedIds, onCreate, onSelect, onDelete, activeC
             </button>
           </div>
         ))}
+      </div>
+
+      {/* Chat history */}
+      <div className="border-t border-neutral-800 p-4 shrink-0">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <ChatCircleDots weight="duotone" className="text-yellow-400" size={16} />
+            <h3 className="text-xs font-semibold tracking-tight">Chat History</h3>
+          </div>
+          <button
+            data-testid="sidebar-new-chat-button"
+            onClick={onNewChat}
+            className="text-[10px] font-mono uppercase tracking-[0.1em] text-yellow-400 hover:text-yellow-300"
+            title="New chat"
+          >
+            + new
+          </button>
+        </div>
+        <div className="space-y-1 max-h-48 overflow-y-auto" data-testid="chat-history-list">
+          {sessions.length === 0 && (
+            <div className="text-[11px] text-neutral-600 font-mono py-2">No past chats yet.</div>
+          )}
+          {sessions.map((s) => (
+            <div key={s.id} className="relative group">
+              <button
+                data-testid={`session-${s.id}`}
+                onClick={() => onSelectSession(s)}
+                className={`w-full text-left text-xs px-2 py-1.5 rounded transition-colors flex items-center gap-2 ${
+                  currentSessionId === s.id
+                    ? "bg-yellow-400/10 text-yellow-300 border border-yellow-400/30"
+                    : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200 border border-transparent"
+                }`}
+              >
+                <span className="truncate flex-1">{s.title}</span>
+              </button>
+              <button
+                data-testid={`delete-session-${s.id}`}
+                onClick={(e) => { e.stopPropagation(); onDeleteSession(s); }}
+                className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity w-5 h-5 rounded hover:bg-red-500/20 text-red-400 flex items-center justify-center"
+                title="Delete chat"
+              >
+                <Trash size={10} />
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     </aside>
   );
@@ -308,6 +357,7 @@ export default function Workspace() {
   const [memories, setMemories] = useState([]);
   const [messages, setMessages] = useState([]);
   const [sessionId, setSessionId] = useState(null);
+  const [sessions, setSessions] = useState([]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [justSavedIds, setJustSavedIds] = useState([]);
@@ -320,7 +370,12 @@ export default function Workspace() {
     setMemories(data);
   }, []);
 
-  useEffect(() => { loadMemories(); }, [loadMemories]);
+  const loadSessions = useCallback(async () => {
+    const { data } = await api.get("/chat/sessions");
+    setSessions(data);
+  }, []);
+
+  useEffect(() => { loadMemories(); loadSessions(); }, [loadMemories, loadSessions]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
@@ -348,6 +403,7 @@ export default function Workspace() {
         setTimeout(() => setJustSavedIds([]), 2400);
         toast.success(`Saved ${ids.length} new memor${ids.length === 1 ? "y" : "ies"}`);
       }
+      await loadSessions();
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Chat failed");
       setMessages((m) => m.filter((x) => x.id !== tempId));
@@ -373,6 +429,23 @@ export default function Workspace() {
     setMessages([]);
   };
 
+  const handleSelectSession = async (s) => {
+    setSessionId(s.id);
+    try {
+      const { data } = await api.get(`/chat/sessions/${s.id}/messages`);
+      setMessages(data);
+    } catch (err) {
+      toast.error("Failed to load chat");
+    }
+  };
+
+  const handleDeleteSession = async (s) => {
+    await api.delete(`/chat/sessions/${s.id}`);
+    await loadSessions();
+    if (sessionId === s.id) newChat();
+    toast.success("Chat removed");
+  };
+
   const quickPrompts = [
     "Create a login system",
     "Generate a React dashboard layout",
@@ -390,7 +463,7 @@ export default function Workspace() {
           </div>
           <div className="flex flex-col leading-tight">
             <span className="text-sm font-semibold tracking-tight">Memocode</span>
-            <span className="text-[10px] font-mono tracking-[0.15em] uppercase text-neutral-500">persistent software engineer</span>
+            <span className="text-[10px] font-mono tracking-[0.15em] uppercase text-neutral-500">persistent ai software engineer</span>
           </div>
         </div>
         <div className="flex items-center gap-3">
@@ -422,6 +495,11 @@ export default function Workspace() {
           onDelete={handleDelete}
           activeCategory={activeCategory}
           setActiveCategory={setActiveCategory}
+          sessions={sessions}
+          currentSessionId={sessionId}
+          onSelectSession={handleSelectSession}
+          onDeleteSession={handleDeleteSession}
+          onNewChat={newChat}
         />
 
         {/* Main */}

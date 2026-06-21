@@ -7,7 +7,7 @@ import { toast } from "sonner";
 export default function Login() {
   const { login, user } = useAuth();
   const nav = useNavigate();
-  const [email, setEmail] = useState("demo@memocoder.ai");
+  const [email, setEmail] = useState("demo@memocode.ai");
   const [password, setPassword] = useState("Demo@1234");
   const [busy, setBusy] = useState(false);
 
@@ -115,7 +115,7 @@ export default function Login() {
             </Link>
           </p>
           <p className="text-xs text-neutral-600 mt-6 font-mono">
-            demo · demo@memocoder.ai / Demo@1234
+            demo · demo@memocode.ai / Demo@1234
           </p>
         </div>
       </div>

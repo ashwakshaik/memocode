@@ -250,7 +250,7 @@ async def generate_answer(session_id: str, user_text: str, memories: List[dict],
         mem_block = "(no prior project memory)"
 
     system_message = (
-        "You are Memocode, a persistent software engineer assistant. "
+        "You are Memocode, a persistent AI software engineer assistant. "
         "You always answer in the context of the user's stored PROJECT MEMORY below. "
         "When the user asks 'why' a decision was made, cite the specific memory items. "
         "When generating code, conform to the project's stored architecture choices. "
@@ -471,8 +471,9 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def on_startup():
-    # Seed demo user
-    demo_email = "demo@memocoder.ai"
+    # Clean up legacy demo accounts, seed canonical one
+    await db.users.delete_many({"email": "demo@memocoder.ai"})
+    demo_email = "demo@memocode.ai"
     existing = await db.users.find_one({"email": demo_email})
     if not existing:
         uid = str(uuid.uuid4())
@@ -481,7 +482,7 @@ async def on_startup():
             "password_hash": hash_password("Demo@1234"),
             "created_at": now_iso(),
         })
-        logger.info("Seeded demo user demo@memocoder.ai / Demo@1234")
+        logger.info("Seeded demo user demo@memocode.ai / Demo@1234")
 
 
 @app.on_event("shutdown")
